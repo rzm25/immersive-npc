@@ -44,12 +44,8 @@ end
 
 function INC.Boot()
   INC.State = {}
-  -- Seed the RNG so line/NPC selection varies across restarts. GetGameTime() is a
-  -- LongLong *userdata* on ALE (randomseed needs a number), so use os.time() unless
-  -- GetGameTime happens to be a plain number (the test harness).
-  local seed = GetGameTime()
-  if type(seed) ~= "number" then seed = os.time() end
-  math.randomseed(seed)
+  -- Use the scheduler's normalized game-time clock for the startup seed too.
+  math.randomseed(INC.GameTimeSeconds())
   INC.ClampConfig()
   INC.Caches = INC.Data.Load()
 

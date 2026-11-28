@@ -153,9 +153,19 @@ local function raceBit(race)
   return 0
 end
 
+-- IsBot recognizes headless sessions; newer ALE also exposes attached Playerbot AI.
+-- Builds without either binding still track ordinary human players.
+function INC.Players.IsBot(player)
+  local sessionBot = player.IsBot
+  if type(sessionBot) == "function" and sessionBot(player) == true then return true end
+  local playerbot = player.IsPlayerbot
+  return type(playerbot) == "function" and playerbot(player) == true
+end
+
 -- Build/refresh the track for one player and place them in their location. Shared by
 -- the login hook and TrackOnline (the `.reload ale` path).
 local function track(player)
+  if INC.Players.IsBot(player) then return false end
   local guidLow = player:GetGUIDLow()
   local class, race = player:GetClass(), player:GetRace()
   local t = {
@@ -177,6 +187,7 @@ local function track(player)
   }
   INC.State.PlayerTrack[guidLow] = t
   updateLocation(t, player)
+  return true
 end
 
 local function onLogin(_, player)
@@ -215,7 +226,7 @@ function INC.Players.TrackOnline()
   if type(players) ~= "table" then return 0 end
   local n = 0
   for _, player in pairs(players) do
-    if player then track(player); n = n + 1 end
+    if player and track(player) then n = n + 1 end
   end
   return n
 end

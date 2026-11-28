@@ -2,8 +2,8 @@
 #
 # There is no C++ in this repo and no loader symbol, so — unlike the org's C++ module
 # template (mod-town-boards / mod-dmn-events build.yml) — there is deliberately NO
-# `build` job. Deployment stays exactly as documented in README.md: copy the contents
-# of scripts/inc/ into ALE's script directory. CI never deploys anything.
+# `build` job. Deployment uses exactly one dedicated module directory as documented
+# in README.md. CI never deploys anything and is manual-only by project policy.
 #
 # Jobs (mirroring the org pattern, scoped to what this repo contains):
 #   static-guards-and-tests — luacheck (no implicit globals, spec §11), the pure-Lua
@@ -20,9 +20,6 @@
 name: build
 
 on:
-  push:
-    branches: [ main ]
-  pull_request:
   workflow_dispatch:
 
 permissions:

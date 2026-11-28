@@ -2,9 +2,9 @@
 
 Immersive, server-authoritative NPC ambience for **AzerothCore WotLK 3.3.5a**, written
 entirely in **Lua** for the **Eluna / ALE** engine. Guards and citizens in the six
-faction-hub cities occasionally make short, lore-friendly, context-aware remarks about a
+faction-hub cities and other configured locations occasionally make short, lore-friendly, context-aware remarks about a
 nearby player — their race, class, faction, and *visible equipment* — as real NPC chat.
-Rare and delightful, never spammy, near-zero server cost.
+Rare and delightful, never spammy, near-zero server cost. Human players only when ALE exposes bot detection.
 
 No worldserver core patch. No client patch (v1). Works on an unmodified client.
 
@@ -19,29 +19,41 @@ No worldserver core patch. No client patch (v1). Works on an unmodified client.
 
 ## Install
 
-1. **Import SQL** into the world DB (order: base, then updates):
+1. **Back up the world DB, then import the world SQL.** For a fresh installation,
+   run from the repository root and substitute your actual world database name.
+   There are **11 updates**, not just the first two seeds. Run base first, then
+   every update in filename order; stop if any import fails:
+
    ```bash
-   mysql acore_world < sql/world/base/inc_base.sql
-   mysql acore_world < sql/world/updates/2026_07_07_00_seed_locations_profiles.sql
-   mysql acore_world < sql/world/updates/2026_07_07_01_seed_lines.sql
+   set -e
+   export LC_ALL=C
+   WORLD_DB=acore_world
+   mysql "$WORLD_DB" < sql/world/base/inc_base.sql
+   for file in sql/world/updates/*.sql; do
+     printf 'Applying %s\n' "$file"
+     mysql "$WORLD_DB" < "$file"
+   done
+   mysql "$WORLD_DB" < sql/verify_ids.sql
    ```
-   Seeds are idempotent (safe to re-run). Then **pre-flight the guard entries** on your DB:
-   ```bash
-   mysql acore_world < sql/verify_ids.sql
-   ```
-   Any entries listed as `missing_entry` don't exist on your server — fix those
-   `creature_entry` values in the profile seed (find yours with
-   `SELECT entry,name FROM creature_template WHERE name LIKE '%Guard%';`).
-2. **Deploy the scripts**: copy the contents of `scripts/inc/` into ALE's script
-   directory — `ALE.ScriptPath` in `mod_ale.conf` (default `lua_scripts`, relative to the
-   folder containing the worldserver binary). A subfolder is fine (ALE loads recursively);
-   keep the `01_`…`08_` filename prefixes — load order matters. Ensure `ALE.Enabled = true`.
-3. **Reload or restart**: `.reload ale` (in-game GM) or restart `worldserver`. You should
-   see a boot line like:
-   ```
-   [inm] v1.0.0 loaded: 6 locations, 6 profiled entries (6 profiles), 36 lines, 0 skipped | profiledEntries hooked=6 | tracked online=0 | tick=5000ms | engine=ALE (azerothcore/mod-ale) ...
-   ```
-4. Walk into a capital and wait, or drive it with `.inm force self` (as a GM).
+
+   On an existing installation, inventory what is already applied and review
+   only the missing updates. Seeds replace their owned ID ranges, so preserve any
+   local edits before replaying them. `verify_ids.sql` is a read-only profile
+   check; investigate missing entries before changing a seed.
+
+2. **Deploy all eight scripts as one set** to `<ALE.ScriptPath>/immersive-npc/`
+   (typically `lua_scripts/immersive-npc/`). Keep the `01_` through `08_`
+   prefixes. ALE searches recursively and rejects duplicate basenames, so
+   check the entire script tree before loading. If an earlier install left loose
+   duplicates, back them up **outside** `ALE.ScriptPath` before adding the new
+   set. Do not deploy into the script root or stage a duplicate set anywhere
+   under that root. Confirm `ALE.Enabled = true` in `mod_ale.conf`.
+
+3. **Restart worldserver** for deployment. Use `.reload ale` only for development.
+   Check the `[inm] ... loaded` line for counts and skipped rows, then verify as
+   a real player in a configured hub (or use `.inm force self` as a GM). See
+   [docs/TESTPLAN.md](docs/TESTPLAN.md) for the in-game checks. Offline tests
+   do not establish that a live database has all the seeds.
 
 ## Configuration
 
@@ -126,6 +138,6 @@ python3 tools/check_sql_selftest.py         # prove the SQL checker can fail
 python3 tools/check_sql.py sql/world/base/*.sql sql/world/updates/*.sql
 ```
 
-CI (`.github/workflows/build.yml`) runs all of the above plus a real MySQL apply of the
-schema + seeds on every push. See [docs/](docs/) for SOURCES, DECISIONS, PROGRESS,
-TESTPLAN, PROJECT_PLAN, and CONTENT_GUIDE.
+The [GitHub Actions workflow](.github/workflows/build.yml) is manual-only. It runs the
+same tests plus a disposable MySQL apply of the schema and seeds; it does not deploy.
+See [docs/](docs/) for design decisions, sources and acceptance checks.

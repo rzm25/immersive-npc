@@ -27,15 +27,20 @@ INC.Scheduler = INC.Scheduler or {}
 local U = INC.Util
 local band = bit32.band
 
--- ms clock from epoch seconds. ALE boxes int64 return values (incl. GetGameTime) as a
--- LongLong *userdata*, which can't be used with math.randomseed or plain arithmetic —
--- so when GetGameTime() isn't a plain number (i.e. on ALE), fall back to os.time()
--- (a plain-number epoch clock; ALE calls luaL_openlibs so os is available). Both are
--- epoch seconds and never wrap, unlike getMSTime() (ADR-002/ADR-010).
+-- ALE boxes GameTime's epoch seconds as a signed 64-bit userdata. Its
+-- __tostring returns the decimal value, not a userdata address (LuaFunctions.cpp).
+-- Keep a fallback for an unsupported binding, without using the wrapping getMSTime().
+function INC.GameTimeSeconds()
+  local seconds = GetGameTime()
+  if type(seconds) == "userdata" then seconds = tonumber(tostring(seconds)) end
+  if type(seconds) == "number" and seconds >= 0 and seconds < math.huge then
+    return seconds
+  end
+  return os.time()
+end
+
 function INC.NowMs()
-  local g = GetGameTime()
-  if type(g) == "number" then return g * 1000 end
-  return os.time() * 1000
+  return INC.GameTimeSeconds() * 1000
 end
 
 -- Failure-reason / outcome codes (spec §8). Every tick ends on exactly one of these.
@@ -233,6 +238,7 @@ end
 -- ---------------------------------------------------------------------------
 
 local function emitForPlayer(loc, track, player, cfg, now)
+  if INC.Players.IsBot(player) then return "FINAL_VALIDATION_FAILED_PLAYER" end
   local reg, prof, nFail = selectNpc(loc, player, cfg, now)
   if not reg then return nFail end
 

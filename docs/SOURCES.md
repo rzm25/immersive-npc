@@ -33,6 +33,18 @@ method names below are verified against ALE's own source (not just upstream Elun
 > logout/zone/area/command + creature add/remove + config-load + state-close + the ~50
 > methods) is long-standing and unlikely to have moved.
 
+## November 28 compatibility review
+
+- The compose checkout `azerothcore/mod-ale@1cee476a27454271a83a4a6b5b03566c4051d6bd`
+  exposes `Player:IsBot()` for Playerbots headless sessions and, when built with
+  `MOD_PLAYERBOTS`, `Player:IsPlayerbot()` for players with an attached bot AI.
+  Immersive NPC checks either binding when present; absent bindings don't reject humans.
+- In that checkout, `LuaGlobalFunctions::GetGameTime` pushes the epoch-seconds count;
+  the signed 64-bit wrapper's `ALETemplate<long long>::ToString` in
+  `src/LuaEngine/LuaFunctions.cpp` returns a decimal string. The module normalizes
+  both that userdata and ordinary numbers for cooldowns and RNG startup.
+- This is source verification of the compose pin, not a check of the live server.
+
 ## ALE-specific behaviors verified (differ from a generic Eluna)
 
 - **`PLAYER_EVENT_ON_COMMAND` (42)** signature is `(event, player, command, chatHandler)`

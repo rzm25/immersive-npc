@@ -228,6 +228,45 @@ ok(luaEvents[INC.schedulerEventId] ~= nil, "boot: heartbeat timer created")
 -- runs once, .inm reload doesn't re-init the scheduler). Drives the ambient tests below.
 local tickFn = luaEvents[INC.schedulerEventId]
 
+-- The production ALE clock path returns a boxed int64, not a Lua number.
+do
+  local userData = assert(io.tmpfile())
+  local normalMeta = debug.getmetatable(userData)
+  debug.setmetatable(userData, { __tostring = function() return "2000000000" end })
+  local savedClock, savedOsTime = GetGameTime, os.time
+  GetGameTime = function() return userData end
+  os.time = function() return 42 end
+  ok(INC.NowMs() == 2000000000000, "clock: decimal userdata uses game time, not wall time")
+  debug.setmetatable(userData, { __tostring = function() return "unsupported" end })
+  ok(INC.NowMs() == 42000, "clock: unsupported userdata falls back safely")
+  debug.setmetatable(userData, normalMeta)
+  userData:close()
+  GetGameTime, os.time = savedClock, savedOsTime
+  ok(INC.NowMs() == CLOCK.sec * 1000, "clock: numeric engine still uses game time")
+end
+
+-- Cover bot logins and already-online bots, including ALE with only one binding.
+do
+  local function inhabitant(id)
+    return makePlayer({ guidLow = id, name = "Fixture", class = 1, race = 1, team = 0,
+      x = 100, y = 100, z = 10, mapId = 0, zoneId = 1519, areaId = 0 })
+  end
+  local headless, ai, human = inhabitant(201), inhabitant(202), inhabitant(203)
+  headless.IsBot = function() return true end
+  ai.IsBot = function() return false end
+  ai.IsPlayerbot = function() return true end
+  playerEvents[3](3, headless)
+  ok(INC.State.PlayerTrack[201] == nil, "bot: headless login is not tracked")
+  worldPlayers = { headless, ai, human }
+  ok(INC.Players.TrackOnline() == 1, "bot: startup and reload count only humans")
+  ok(INC.State.PlayerTrack[201] == nil and INC.State.PlayerTrack[202] == nil, "bot: no bot tracks or location members")
+  ok(INC.State.LocationState[1].count == 1, "bot: only the human joined the location")
+  human.IsPlayerbot = function() return true end
+  ok(INC.Scheduler.RunAttempt(true, 203) == "FINAL_VALIDATION_FAILED_PLAYER", "bot: late AI attachment blocks forced speech")
+  playerEvents[4](4, human)
+  worldPlayers = {}
+end
+
 -- ---- populate the world ----------------------------------------------------
 -- Warrior (class 1) human (race 1) Alliance (team 0), in the Test City zone.
 local hero = makePlayer({
