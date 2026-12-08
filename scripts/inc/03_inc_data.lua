@@ -17,22 +17,34 @@ INC.Data = INC.Data or {}
 local U = INC.Util
 local band, lshift = bit32.band, bit32.lshift
 
--- Iterate a WorldDBQuery result, calling fn(q) once per row. Handles the nil (no
--- rows) case. Kept tiny so the three loaders read cleanly.
-local function eachRow(q, fn)
-  if not q then return end
+-- ALE returns nil for both SQL failure and a genuinely empty result. Each
+-- fixed SELECT carries one typed completion row in the same statement, so
+-- an empty content table is valid but an unavailable table/column is not.
+local function readRows(columns, tableName, width, fn)
+  local sentinel = string.rep("NULL, ", width) .. "1"
+  local q = WorldDBQuery("SELECT " .. columns .. ", 0 AS inc_load_marker FROM " .. tableName ..
+    " UNION ALL SELECT " .. sentinel)
+  if not q then return false end
+
+  local seen = false
   repeat
-    fn(q)
+    local marker = q:GetUInt8(width)
+    if marker == 1 and not seen then
+      seen = true
+    elseif marker == 0 then
+      fn(q)
+    else
+      return false
+    end
   until not q:NextRow()
+  return seen
 end
 
 -- ---------------------------------------------------------------------------
 
 local function loadLocations(caches, stats)
-  local q = WorldDBQuery(
-    "SELECT id, name, map_id, zone_id, area_id, enabled, min_interval_ms, max_lines_per_10min " ..
-    "FROM immersive_npc_chat_location")
-  eachRow(q, function(row)
+  return readRows("id, name, map_id, zone_id, area_id, enabled, min_interval_ms, max_lines_per_10min",
+    "immersive_npc_chat_location", 8, function(row)
     local id = row:GetUInt32(0)
     if id >= 32 then
       INC.Warn(("location id %d skipped: must be < 32 (fits one uint32 location_mask bit)"):format(id))
@@ -63,14 +75,12 @@ local function loadLocations(caches, stats)
 end
 
 local function loadProfiles(caches, stats)
-  local q = WorldDBQuery(
-    "SELECT id, creature_entry, creature_guid, location_id, role_mask_lo, role_mask_hi, " ..
-    "max_speak_distance, allow_personal_lines, enabled FROM immersive_npc_chat_npc_profile")
   -- Aggregate "unknown location_id" skips so one missing location prints ONE summary
   -- line at the end, not one warning per profile row (a bulk profiling pass can
   -- otherwise flood the log with dozens of identical warnings).
   local unknownLoc = {}
-  eachRow(q, function(row)
+  local loaded = readRows("id, creature_entry, creature_guid, location_id, role_mask_lo, role_mask_hi, " ..
+    "max_speak_distance, allow_personal_lines, enabled", "immersive_npc_chat_npc_profile", 9, function(row)
     local rowId = row:GetUInt32(0)
     if row:GetUInt8(8) == 0 then return end  -- disabled profile: silently ignore
     local entry = row:GetUInt32(1)
@@ -103,6 +113,7 @@ local function loadProfiles(caches, stats)
     INC.Warn(("%d npc_profile row(s) skipped: unknown location_id %d (e.g. profile id %d) — add that row to immersive_npc_chat_location")
       :format(u.count, locId, u.firstId))
   end
+  return loaded
 end
 
 -- OR together the role masks of every enabled, personal-capable profile, so a
@@ -122,11 +133,9 @@ end
 
 local function loadLines(caches, stats)
   local pcLo, pcHi = personalCapableRoles(caches)
-  local q = WorldDBQuery(
-    "SELECT id, location_mask, npc_role_mask_lo, npc_role_mask_hi, class_mask, race_mask, team_mask, " ..
+  return readRows("id, location_mask, npc_role_mask_lo, npc_role_mask_hi, class_mask, race_mask, team_mask, " ..
     "required_item_tags_lo, required_item_tags_hi, min_item_quality, cooldown_group, weight, chat_mode, " ..
-    "locale, text, enabled, min_player_level FROM immersive_npc_chat_line")
-  eachRow(q, function(row)
+    "locale, text, enabled, min_player_level", "immersive_npc_chat_line", 17, function(row)
     local id = row:GetUInt32(0)
     if row:GetUInt8(15) == 0 then return end                 -- disabled line
     if row:GetString(13) ~= "enUS" then return end           -- v1 is enUS-only (spec §4.8)
@@ -170,7 +179,7 @@ local function loadLines(caches, stats)
 end
 
 -- Build a fresh caches table from the DB. Never raises on bad content — bad rows are
--- warned + skipped. Returns the caches table (for atomic swap by the caller).
+-- warned + skipped. Returns a new caches table only when all three reads succeed.
 function INC.Data.Load()
   local caches = {
     Locations = {},          -- [id] = loc
@@ -182,9 +191,9 @@ function INC.Data.Load()
     Stats = { locations = 0, profiles = 0, lines = 0, skipped = 0 },
   }
   local stats = caches.Stats
-  loadLocations(caches, stats)
-  loadProfiles(caches, stats)
-  loadLines(caches, stats)
+  if not loadLocations(caches, stats) then return nil, "locations unavailable" end
+  if not loadProfiles(caches, stats) then return nil, "profiles unavailable" end
+  if not loadLines(caches, stats) then return nil, "lines unavailable" end
 
   -- Final counts for the summary.
   for _ in pairs(caches.Locations) do stats.locations = stats.locations + 1 end
