@@ -98,7 +98,11 @@ local function cmdStats(player)
 end
 
 local function cmdReload(player)
-  local summary = INC.Reload()
+  local summary, why = INC.Reload()
+  if not summary then
+    reply(player, "reload failed: " .. why .. "; previous content kept")
+    return
+  end
   reply(player, "reloaded: " .. summary)
 end
 

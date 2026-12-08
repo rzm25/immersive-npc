@@ -33,7 +33,8 @@ end
 -- event registrations or the heartbeat timer. Returns a one-line summary.
 function INC.Reload()
   INC.ClampConfig()
-  local newCaches = INC.Data.Load()
+  local newCaches, why = INC.Data.Load()
+  if not newCaches then return nil, why end
   INC.Caches = newCaches
   -- Re-resolve tracked players against the new caches so a player already standing in
   -- a newly-added location is recognised without a relog. (Creature ON_ADD hooks for a
@@ -47,7 +48,12 @@ function INC.Boot()
   -- Use the scheduler's normalized game-time clock for the startup seed too.
   math.randomseed(INC.GameTimeSeconds())
   INC.ClampConfig()
-  INC.Caches = INC.Data.Load()
+  local caches, why = INC.Data.Load()
+  if not caches then
+    INC.Warn("startup skipped: " .. why .. "; check World content schema, then reload ALE")
+    return
+  end
+  INC.Caches = caches
 
   INC.Scheduler.Init()   -- Metrics + buckets + heartbeat first (Protect needs Metrics)
   local profiledN = INC.Registry.Init()

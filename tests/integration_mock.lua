@@ -71,11 +71,25 @@ function PrintInfo(m) logs[#logs + 1] = m end
 function PrintError(m) logs[#logs + 1] = m end
 function GetGameTime() return CLOCK.sec end
 
+local failedTable, malformedMarker
 function WorldDBQuery(sql)
-  if sql:find("immersive_npc_chat_location") then return makeQueryResult(DB.location) end
-  if sql:find("immersive_npc_chat_npc_profile") then return makeQueryResult(DB.npc_profile) end
-  if sql:find("immersive_npc_chat_line") then return makeQueryResult(DB.line) end
-  return nil
+  local tableName = sql:match(" FROM immersive_npc_chat_(%w+)")
+  -- Lua's %w does not include underscores. Narrow mock follows the three
+  -- production names and rejects a query without the completion projection.
+  if sql:find("immersive_npc_chat_npc_profile", 1, true) then tableName = "npc_profile" end
+  local width = ({location = 8, npc_profile = 9, line = 17})[tableName]
+  if not width or failedTable == tableName then return nil end
+  assert(sql:find("0 AS inc_load_marker", 1, true))
+  assert(sql:find("UNION ALL SELECT " .. string.rep("NULL, ", width) .. "1", 1, true))
+  local copy = {}
+  for _, row in ipairs(DB[tableName]) do
+    local nextRow = {}
+    for i = 1, width do nextRow[i] = row[i] end
+    nextRow[width + 1] = 0
+    copy[#copy + 1] = nextRow
+  end
+  if malformedMarker ~= tableName then copy[#copy + 1] = {[width + 1] = 1} end
+  return makeQueryResult(copy)
 end
 
 -- Captured event handlers.
@@ -470,6 +484,25 @@ guard.lastSay = nil; guard.lastWhisper = nil
 local r8 = INC.Scheduler.RunAttempt(true, 5)
 ok(r8 == "EMITTED", "reload: still emits after reload (got " .. r8 .. ")")
 
+do
+  local previous, schedulerId = INC.Caches, INC.schedulerEventId
+  for _, kind in ipairs({"location", "npc_profile", "line"}) do
+    failedTable = kind
+    local result, why = INC.Reload()
+    ok(result == nil and why ~= nil and INC.Caches == previous and INC.schedulerEventId == schedulerId,
+       "reload: unavailable " .. kind .. " keeps old caches and timer")
+  end
+  failedTable = nil
+  malformedMarker = "line"
+  ok(INC.Reload() == nil and INC.Caches == previous, "reload: incomplete result rejected")
+  malformedMarker = nil
+  local lines = DB.line
+  DB.line = {}
+  ok(INC.Reload() ~= nil and #INC.Caches.Lines == 0, "reload: independently confirmed empty table is valid")
+  DB.line = lines
+  ok(INC.Reload() ~= nil and #INC.Caches.Lines == 3, "reload: restores content")
+end
+
 -- ---- ambient tick greets the guard-adjacent player among many far ones -----
 -- On a busy server most players aren't near a guard. Add several far players in
 -- Stormwind; hero is the only one by the guard. The per-player tick must still emit
@@ -628,6 +661,19 @@ end
 
 -- ---- WORLD_EVENT_ON_UPDATE (13) must NEVER be registered (spec §13 DoD) -----
 ok(serverEvents[13] == nil, "no WORLD_EVENT_ON_UPDATE registration")
+
+-- Cold boot with unavailable schema must not register an ambient timer or hooks.
+do
+  INC.Caches = nil
+  playerEvents, creatureEvents, serverEvents, luaEvents = {}, {}, {}, {}
+  for _, kind in ipairs({"location", "npc_profile", "line"}) do
+    failedTable = kind
+    INC.Boot()
+    ok(INC.Caches == nil and not INC.State.booted and next(luaEvents) == nil and
+       next(playerEvents) == nil and next(creatureEvents) == nil and next(serverEvents) == nil,
+       "boot: unavailable " .. kind .. " registers nothing")
+  end
+end
 
 -- ===========================================================================
 io.write(string.format("\n%d passed, %d failed\n", passed, failed))
